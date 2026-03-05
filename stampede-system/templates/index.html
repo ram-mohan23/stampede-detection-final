@@ -1,0 +1,165 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Live Stampede Risk Monitor</title>
+  <style>
+    * { box-sizing: border-box; }
+    body { background:#0f172a; color:#e5e7eb; font-family: Arial, sans-serif; margin:0; padding:12px; }
+    h1 { margin: 12px 0; text-align:center; }
+    .layout { display:grid; grid-template-columns: 360px 1fr; gap:12px; }
+    .panel { background:#1e293b; border:1px solid #334155; border-radius:10px; padding:12px; }
+    label { display:block; margin-top:8px; font-size:0.9rem; }
+    input, select, button { width:100%; margin-top:4px; padding:8px; border-radius:8px; border:1px solid #475569; background:#0b1220; color:#e5e7eb; }
+    button { background:#2563eb; cursor:pointer; }
+    .metrics { display:grid; grid-template-columns: repeat(3, minmax(120px,1fr)); gap:10px; margin-bottom:10px; }
+    .metric { background:#1e293b; border:1px solid #334155; border-radius:10px; padding:10px; text-align:center; }
+    .video-box { border:4px solid #22c55e; border-radius:10px; overflow:hidden; background:#000; position:relative; }
+    .video-box.risk-high { border-color:#f97316; }
+    .video-box.risk-critical { border-color:#ef4444; }
+    img { width:100%; display:block; }
+    .links { margin-top:10px; display:flex; gap:10px; flex-wrap:wrap; }
+    .subtle { color:#9ca3af; font-size:0.85rem; margin-top:8px; }
+    a { color:#93c5fd; }
+    .health { margin-top:10px; font-size:0.85rem; line-height:1.4; padding:8px; border:1px solid #334155; border-radius:8px; background:#111827; }
+    .alert-banner {
+      display:none; margin:0 0 12px 0; padding:12px; border-radius:10px; font-weight:bold; text-align:center;
+      background:#7f1d1d; border:2px solid #ef4444; color:#fecaca;
+    }
+    .alert-banner.active { display:block; animation: flash 0.8s infinite alternate; }
+    @keyframes flash {
+      from { opacity:0.45; transform:scale(0.995); }
+      to { opacity:1; transform:scale(1); box-shadow:0 0 18px rgba(239,68,68,0.65); }
+    }
+    @media (max-width: 900px) { .layout { grid-template-columns: 1fr; } }
+  </style>
+</head>
+<body>
+  <h1>Live Stampede Risk Monitor</h1>
+  <div id="criticalAlert" class="alert-banner">🚨 CRITICAL ALERT: crowd stampede risk is critical or threshold exceeded!</div>
+
+  <div class="layout">
+    <div class="panel">
+      <h3>Source Configuration</h3>
+      <form method="post" action="{{ url_for('configure_source') }}" enctype="multipart/form-data">
+        <label>Mode</label>
+        <select name="source_mode" id="source_mode" onchange="toggleMode()">
+          <option value="upload">Upload image/video</option>
+          <option value="stream">HTTP/RTSP stream URL</option>
+          <option value="camera">Camera index</option>
+        </select>
+
+        <div id="upload_box">
+          <label>Upload image or video</label>
+          <input type="file" name="media_file" accept="image/*,video/*" />
+        </div>
+
+        <div id="stream_box" style="display:none;">
+          <label>HTTP/RTSP URL</label>
+          <input type="text" name="stream_url" placeholder="rtsp://... or http://..." />
+        </div>
+
+        <div id="camera_box" style="display:none;">
+          <label>Camera index</label>
+          <input type="text" name="camera_index" value="0" />
+        </div>
+
+        <button type="submit">Start Analysis</button>
+      </form>
+      <p style="margin-top:12px;font-size:0.9rem;">Current source: <code>{{ current_source }}</code></p>
+      <div class="subtle">Critical chance threshold: <code id="thresholdText">{{ critical_threshold }}</code></div>
+
+      <div class="health" id="sourceHealth">Source health: waiting…</div>
+      <div class="health" id="smsHealth">SMS alert: disabled</div>
+
+      <div class="links">
+        <a href="{{ url_for('critical_events', format='html') }}" target="_blank">View Critical Events</a>
+        <a href="{{ url_for('critical_events') }}" target="_blank">Critical Events JSON</a>
+        <a href="{{ url_for('source_health') }}" target="_blank">Source Health JSON</a>
+      </div>
+    </div>
+
+    <div>
+      <div class="metrics">
+        <div class="metric" id="risk">Risk: NORMAL</div>
+        <div class="metric" id="count">Crowd Count: 0.0</div>
+        <div class="metric" id="chance">Chance: 0.0%</div>
+      </div>
+      <div class="video-box" id="videoBox">
+        <img src="{{ url_for('video_feed') }}" alt="Live feed" />
+      </div>
+    </div>
+  </div>
+
+  <script>
+    let criticalThreshold = Number(document.getElementById('thresholdText').textContent || '0.8');
+
+    function toggleMode() {
+      const mode = document.getElementById('source_mode').value;
+      document.getElementById('upload_box').style.display = mode === 'upload' ? 'block' : 'none';
+      document.getElementById('stream_box').style.display = mode === 'stream' ? 'block' : 'none';
+      document.getElementById('camera_box').style.display = mode === 'camera' ? 'block' : 'none';
+    }
+
+    function applyRiskBorder(risk) {
+      const box = document.getElementById('videoBox');
+      box.classList.remove('risk-high', 'risk-critical');
+      if (risk === 'CRITICAL') box.classList.add('risk-critical');
+      else if (risk === 'HIGH' || risk === 'MODERATE') box.classList.add('risk-high');
+    }
+
+    function updateCriticalAlert(risk, chance) {
+      const banner = document.getElementById('criticalAlert');
+      const isCritical = risk === 'CRITICAL' || Number(chance || 0) >= criticalThreshold;
+      if (isCritical) {
+        banner.classList.add('active');
+      } else {
+        banner.classList.remove('active');
+      }
+    }
+
+    async function refreshMetrics() {
+      try {
+        const res = await fetch('/metrics');
+        const data = await res.json();
+        const risk = data.risk_level || 'NORMAL';
+        const chance = Number(data.stampede_chance || 0);
+        if (Number.isFinite(Number(data.critical_threshold))) {
+          criticalThreshold = Number(data.critical_threshold);
+          document.getElementById('thresholdText').textContent = criticalThreshold.toFixed(2);
+        }
+
+        document.getElementById('risk').textContent = `Risk: ${risk}`;
+        document.getElementById('count').textContent = `Crowd Count: ${Number(data.crowd_count || 0).toFixed(1)}`;
+        document.getElementById('chance').textContent = `Chance: ${(chance * 100).toFixed(1)}%`;
+        applyRiskBorder(risk);
+        updateCriticalAlert(risk, chance);
+      } catch (e) { console.error(e); }
+    }
+
+    async function refreshHealth() {
+      try {
+        const res = await fetch('/source_health');
+        const data = await res.json();
+
+        const h = data.source_health || {};
+        const sms = data.sms_alert || {};
+        const err = h.error ? `, error=${h.error}` : '';
+        document.getElementById('sourceHealth').textContent =
+          `Source health: kind=${h.source_kind || '-'}, status=${h.status || '-'}, open=${String(h.is_open)}, read_ok=${String(h.read_ok)}${err}`;
+
+        const smsStatus = sms.enabled ? 'enabled' : 'disabled';
+        const smsErr = sms.last_error ? `, last_error=${sms.last_error}` : '';
+        const smsSent = sms.last_sent_utc ? `, last_sent=${sms.last_sent_utc}` : '';
+        document.getElementById('smsHealth').textContent = `SMS alert: ${smsStatus}${smsSent}${smsErr}`;
+      } catch (e) { console.error(e); }
+    }
+
+    setInterval(refreshMetrics, 900);
+    setInterval(refreshHealth, 1200);
+    refreshMetrics();
+    refreshHealth();
+  </script>
+</body>
+</html>

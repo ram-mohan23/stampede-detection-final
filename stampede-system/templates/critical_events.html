@@ -1,0 +1,38 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Critical Event Analysis</title>
+  <style>
+    body { font-family: Arial, sans-serif; background:#0f172a; color:#e5e7eb; margin:0; padding:12px; }
+    h1 { text-align:center; }
+    .grid { display:grid; grid-template-columns: repeat(auto-fit,minmax(320px,1fr)); gap:12px; }
+    .card { background:#1e293b; border:1px solid #334155; border-radius:10px; padding:10px; }
+    img { width:100%; border-radius:8px; border:1px solid #475569; }
+    .meta { font-size:0.9rem; line-height:1.4; margin-top:8px; }
+    code { color:#93c5fd; }
+  </style>
+</head>
+<body>
+  <h1>Critical Event Analysis</h1>
+  <div class="grid">
+    {% for event in events %}
+      <div class="card">
+        {% if event.critical_frame_url %}
+          <img src="{{ event.critical_frame_url }}" alt="critical frame" />
+        {% else %}
+          <div>No frame snapshot available.</div>
+        {% endif %}
+        <div class="meta">
+          <div><b>Risk:</b> {{ event.risk_level }}</div>
+          <div><b>Crowd Count:</b> {{ '%.2f'|format(event.crowd_count|float) }}</div>
+          <div><b>Chance of Stampede:</b> {{ '%.1f'|format((event.stampede_chance|float)*100) }}%</div>
+          <div><b>Frame:</b> {{ event.frame_index }}</div>
+          <div><b>Timestamp:</b> <code>{{ event.timestamp_utc }}</code></div>
+        </div>
+      </div>
+    {% endfor %}
+  </div>
+</body>
+</html>
